@@ -27,7 +27,8 @@
   "features": {
     "internet": "Internet",
     "offline": "no Internet",
-    "nfs-server": "file server"
+    "nfs-server": "file server",
+    "containers": "Docker"
   },
   "idle_status": "/var/lib/portal-idle-jobs/status.json",
   "idle_rule": {

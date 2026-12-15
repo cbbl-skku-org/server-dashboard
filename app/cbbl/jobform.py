@@ -10,14 +10,37 @@ FIELDS = ("cpus", "mem", "time", "node", "name", "conda", "workdir", "command", 
 EXAMPLE_COMMAND = "python train.py"  # shown in the equivalent command until the user types one
 MAX_COMMAND = 20000
 SAFE_PATH_RE = re.compile(r"^[^\s'\"\\$`]+$")
+# Node choices that ask Slurm for a node feature (--constraint) instead of one node: (feature, label). Offered only when
+# some node has the feature (containers: the nodes where users may run rootless Podman / docker in their jobs).
+FEATURE_CHOICES = (("internet", "needs Internet"), ("containers", "Docker / containers"))
+FEATURE_VALUES = tuple(f for f, _ in FEATURE_CHOICES)
+# a docker/podman command at the start of a command or after ; & | ( or a backquote: docker run, podman build, ...
+DOCKER_RE = re.compile(r"(?:^|[\s;&|(`])(?:docker|podman)\s+[a-z]", re.M)
+
+
+def feature_nodes(nodes, feature):
+    """Names of the nodes that have a Slurm feature."""
+    return [n["name"] for n in nodes if feature in n["features"]]
+
+
+def uses_containers(command):
+    """True when the command runs docker or podman (which works only on nodes with the containers feature)."""
+    return bool(DOCKER_RE.search(command or ""))
+
+
+def containers_hint(nodes):
+    """'Docker only on node2, node3' for the Node field's hint; empty when no node, or every node, has the feature."""
+    able = feature_nodes(nodes, "containers")
+    return "Docker only on " + ", ".join(able) if able and len(able) < len(nodes) else ""
 
 
 def node_choices(nodes):
     """(value, label) pairs for the Node select."""
     choices = [("any", "any (fastest start)")]
-    if any("internet" in n["features"] for n in nodes):
-        names = ", ".join(n["name"] for n in nodes if "internet" in n["features"])
-        choices.append(("internet", f"needs Internet ({names})"))
+    for feature, label in FEATURE_CHOICES:
+        names = feature_nodes(nodes, feature)
+        if names:
+            choices.append((feature, f"{label} ({', '.join(names)})"))
     for n in nodes:
         note = " (no Internet)" if "offline" in n["features"] else ""
         choices.append((n["name"], n["name"] + note))
@@ -72,7 +95,7 @@ def parse(form, home, nodes, part, envs):
         errors["node"] = "Unknown node choice."
         node = "any"
     spec["node"] = node
-    candidates = [n for n in nodes if node == "any" or (node == "internet" and "internet" in n["features"])
+    candidates = [n for n in nodes if node == "any" or (node in FEATURE_VALUES and node in n["features"])
                   or n["name"] == node]
     max_cpus = max((n["cpus"] for n in candidates), default=0)
     max_mem = max((n["mem_mb"] for n in candidates), default=0)
@@ -84,7 +107,7 @@ def parse(form, home, nodes, part, envs):
     if quick:
         max_cpus = min(max_cpus, quick.get("max_cpus_per_node") or max_cpus)
         max_mem = min(max_mem, quick.get("max_mem_per_node") or max_mem)
-    where = "a quick test" if quick else "one node" if node in ("any", "internet") else node
+    where = "a quick test" if quick else "one node" if node == "any" or node in FEATURE_VALUES else node
 
     cpus = get("cpus")
     spec["cpus"] = None
@@ -141,6 +164,10 @@ def parse(form, home, nodes, part, envs):
     elif len(command) > MAX_COMMAND:
         errors["command"] = f"At most {MAX_COMMAND} characters; put long scripts in a file."
     spec["command"] = command
+    able = feature_nodes(nodes, "containers")
+    if able and uses_containers(command) and node not in ["containers"] + able and "node" not in errors:
+        errors["node"] = (f"Docker commands run only on {', '.join(able)}: choose "
+                          f"“{dict(FEATURE_CHOICES)['containers']}” (or one of those nodes).")
 
     # Job name: taken from the command until the user types one (name_default: the name the page filled in).
     name, name_default = get("name"), get("name_default")
@@ -186,8 +213,8 @@ def sbatch_options(spec):
         opts.append(("mem", f"{mb // MB_PER_GB}G" if mb % MB_PER_GB == 0 else f"{mb}M"))
     if spec.get("minutes"):
         opts.append(("time", slurm_time(spec["minutes"])))
-    if spec.get("node") == "internet":
-        opts.append(("constraint", "internet"))
+    if spec.get("node") in FEATURE_VALUES:
+        opts.append(("constraint", spec["node"]))
     elif spec.get("node") not in (None, "", "any"):
         opts.append(("nodelist", spec["node"]))
     return opts
@@ -477,10 +504,12 @@ def from_command(text, home, part, nodes, envs, workdir=""):
             else:
                 notes.append(f"-w {v}: the form runs a job on one node, one of {', '.join(sorted(names))}.")
         elif k == "constraint":
-            if v == "internet" and any("internet" in n["features"] for n in nodes):
-                values["node"] = "internet"
+            known = [f for f in FEATURE_VALUES if feature_nodes(nodes, f)]
+            if v in known:
+                values["node"] = v
             else:
-                notes.append(f"-C {v}: the form knows only the constraint internet.")
+                notes.append(f"-C {v}: the form knows only the constraint{'s' if len(known) > 1 else ''} "
+                             f"{', '.join(known) or 'internet'}.")
         elif k in ("ntasks", "nodes") and v == "1":
             continue
         elif k == "nodes":

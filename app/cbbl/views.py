@@ -165,6 +165,7 @@ def overview(req):
 
     internet = [n["name"] for n in nodes if "internet" in n["features"]]
     offline = [n["name"] for n in nodes if "offline" in n["features"]]
+    containers = jobform.feature_nodes(nodes, "containers")
     defaults = []
     if part.get("default_mem_per_cpu"):
         defaults.append(f"{fmt_mb(part['default_mem_per_cpu'])} per CPU")
@@ -181,6 +182,8 @@ def overview(req):
         ("Default job", h(" · ".join(["1 CPU"] + defaults))),
         ("Internet", h(", ".join(internet)) + (f' <span class="muted">(not {h(", ".join(offline))})</span>'
                                                if offline else "")),
+        ("Docker", h(", ".join(containers)) + ' <span class="muted">(-C containers)</span>' if containers
+         else '<span class="muted">not set up</span>'),
         ("Home folder", f'<span class="mono">{h(req.home)}</span>'),
         ("Free in /home", f"{h(fmt_bytes(space['free']))} of {h(fmt_bytes(space['total']))}" if space else "—"),
         ("Disk quota (/home)", "not enabled yet"),
@@ -485,7 +488,7 @@ def new_job(req, values=None, errors=None, message="", preview=None):
                inp("mem", "", "text", ' inputmode="decimal"')),
         _field("time", "Time limit", f"e.g. 30m, 12h, 2d · up to {fmt_minutes(part.get('max_time'))}", errors,
                inp("time", "")),
-        _field("node", "Node", offline_text(), errors,
+        _field("node", "Node", " · ".join(t for t in (offline_text(), jobform.containers_hint(nodes)) if t), errors,
                f'<select id="f-node" name="node">{options}</select>'),
         _field("name", "Job name", "from the command unless you change it", errors, inp("name", "")),
         _field("conda", "Conda environment", f"{plural(len(envs), 'environment')} in ~/.conda/environments.txt"

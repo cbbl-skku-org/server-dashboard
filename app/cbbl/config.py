@@ -32,7 +32,7 @@ DEFAULTS = {
     "slurm_account": "lab",
     "partition": "cpu",
     "debug_partition": "debug",
-    "features": {"internet": "Internet", "offline": "no Internet", "nfs-server": "file server"},
+    "features": {"internet": "Internet", "offline": "no Internet", "nfs-server": "file server", "containers": "Docker"},
     "idle_status": "/var/lib/portal-idle-jobs/status.json",
     "idle_rule": {"cpu_threshold": 0.05, "idle_minutes": 60, "warn_minutes": 45, "min_cpus": 1},
     "idle_note_prefix": "Idle check",               # the idle check's note on the jobs it cancels starts with this
