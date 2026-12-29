@@ -813,6 +813,43 @@ class AdminPages(unittest.TestCase):
         finally:
             fakeslurm.ADMINS.add("alice")
 
+    def test_timeline_zoom_data(self):
+        """portal.js' zoom lays the chart out again from the times every element carries."""
+        import re
+        for url, label in (("/timeline", "116"), ("/timeline?view=mine", "0")):
+            status, _, body = call(url)
+            self.assertEqual(status, 200, body[-2000:])
+            frame = re.search(r'<div class="timeline[^"]*" data-t0="(\d+)" data-t1="(\d+)" data-now="(\d+)" '
+                              r'data-label="(\d+)" data-pxh="112">', body)
+            self.assertTrue(frame, url)
+            t0, t1, now = (int(frame.group(i)) for i in (1, 2, 3))
+            self.assertEqual(frame.group(4), label)
+            self.assertTrue(t0 % 3600 == 0 and t1 % 3600 == 0 and t0 < now < t1, url)
+            # the zoom buttons, hidden until portal.js shows them
+            self.assertIn('<div class="tl-zoom" role="group" aria-label="Zoom" hidden>', body)
+            for what in ("out", "reset", "in", "fit"):
+                self.assertIn(f'data-zoom="{what}"', body)
+            # every bar has its times; the time limit after a running job is drawn right before its bar
+            bars = re.findall(r'<(?:a|span) class="tl-bar[^>]*>', body)
+            self.assertTrue(bars, url)
+            for bar in bars:
+                self.assertRegex(bar, r'data-s="\d+" data-e="\d+"( data-p="\d+")?')
+            for plan in re.finditer(r'<div class="tl-plan[^>]*></div>', body):
+                nxt = body[plan.end():plan.end() + 300]
+                self.assertTrue(nxt.startswith(('<a class="tl-bar', '<span class="tl-bar')), nxt)
+                self.assertRegex(nxt.split(">")[0], r'data-p="\d+"')
+            # axis: hours, midnights and days with their times; the month can be hidden when zoomed out
+            hours = re.findall(r'class="tl-hour" style="left:\d+px" data-t="(\d+)" data-h="(\d+)"', body)
+            self.assertEqual(len(hours), (t1 - t0) // 3600)
+            self.assertEqual(int(hours[0][0]), t0)
+            self.assertEqual(int(hours[0][1]), time.localtime(t0).tm_hour)
+            self.assertRegex(body, r'class="tl-day" style="left:0px;width:\d+px" data-s="\d+" data-e="\d+"><span>\w{3} '
+                                   r'\d\d<span class="tl-month"> \w+</span></span>')
+        from cbbl import views
+        band = views.band_html({"start": 7200, "end": 18000, "kind": "maint", "label": "Maintenance"}, 3600, 86400,
+                               112 / 3600)
+        self.assertIn('class="tl-band b-maint" style="left:112px;width:336px" data-s="7200" data-e="18000"', band)
+
     def test_cluster_status_shows_who_runs_what(self):
         status, _, body = call("/cluster?partial=1")
         self.assertEqual(status, 200, body[-2000:])

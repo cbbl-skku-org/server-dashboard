@@ -605,6 +605,8 @@ MAX_BARS = 2000
 RANGES = [("24h", "last 24 h", 1), ("48h", "last 48 h", 2), ("7d", "last 7 days", 7)]
 VIEWS = [("all", "All nodes"), ("mine", "My jobs")]
 TL_LABEL = 116   # width of the All nodes view's row labels (px; portal.css .tl-all .tl-label)
+# Zoom (portal.js): every chart element carries its times (data-s, data-e, data-t; bars also data-p, the time limit)
+# so the browser can lay the chart out again at another scale; the HTML is laid out at PX_PER_HOUR.
 
 
 def timeline_bands(req, problems, now, mine=True):
@@ -681,11 +683,13 @@ def time_axis(t0, t1, px):
         x = int((t - t0) * px)
         if lt.tm_hour == 0 or t == t0:
             day_end = min(t1, t + (24 - lt.tm_hour) * 3600)
-            days.append(f'<div class="tl-day" style="left:{x}px;width:{int((day_end - t) * px)}px">'
-                        f'<span>{h(time.strftime("%a %d %B", lt))}</span></div>')
+            days.append(f'<div class="tl-day" style="left:{x}px;width:{int((day_end - t) * px)}px" data-s="{t}" '
+                        f'data-e="{day_end}"><span>{h(time.strftime("%a %d", lt))}<span class="tl-month"> '
+                        f'{h(time.strftime("%B", lt))}</span></span></div>')
         if lt.tm_hour == 0 and t != t0:
-            majors.append(f'<div class="tl-major" style="left:{x}px"></div>')
-        hours.append(f'<span class="tl-hour" style="left:{x}px">{lt.tm_hour:02d}:00</span>')
+            majors.append(f'<div class="tl-major" style="left:{x}px" data-t="{t}"></div>')
+        hours.append(f'<span class="tl-hour" style="left:{x}px" data-t="{t}" data-h="{lt.tm_hour}">'
+                     f'{lt.tm_hour:02d}:00</span>')
         t += 3600
     head_html = f'<div class="tl-days">{"".join(days)}</div><div class="tl-hours">{"".join(hours)}</div>'
     return head_html, "".join(majors)
@@ -695,7 +699,19 @@ def band_html(b, t0, t1, px, label=True):
     left, right = int((max(b["start"], t0) - t0) * px), int((min(b["end"], t1) - t0) * px)
     tip = f'{b["label"]} · {fmt_time(b["start"])} – {fmt_time(b["end"])}'
     return (f'<div class="tl-band b-{b["kind"]}" style="left:{left}px;width:{max(2, right - left)}px" '
-            f'title="{h(tip)}">' + (f'<span>{h(b["label"])}</span>' if label else "") + "</div>")
+            f'data-s="{int(b["start"])}" data-e="{int(b["end"])}" title="{h(tip)}">'
+            + (f'<span>{h(b["label"])}</span>' if label else "") + "</div>")
+
+
+def bar_times(b):
+    """A bar's times for portal.js' zoom: start and end as drawn, and the time limit drawn after a running job."""
+    plan = f' data-p="{int(b["plan_end"])}"' if b["plan_end"] and b["plan_end"] > b["end"] else ""
+    return f'data-s="{int(b["start"])}" data-e="{int(b["end"])}"{plan}'
+
+
+def chart_attrs(t0, t1, now, label=0):
+    """The chart's frame for portal.js' zoom: its period, now, and the width of the row labels."""
+    return f'data-t0="{t0}" data-t1="{t1}" data-now="{int(now)}" data-label="{label}" data-pxh="{PX_PER_HOUR}"'
 
 
 def coming_up(bands, t1):
@@ -739,10 +755,11 @@ def timeline_mine(req, now, days, problems):
             items.append(f'<div class="tl-plan" style="left:{left + w}px;width:{pw}px;top:{top}px" '
                          f'title="time limit"></div>')
         items.append(f'<a class="tl-bar k-{h(b["kind"])}" href="{link(req, "/job/" + j["id"])}" '
-                     f'style="left:{left}px;width:{w}px;top:{top}px" title="{h(tip)}">'
+                     f'style="left:{left}px;width:{w}px;top:{top}px" {bar_times(b)} title="{h(tip)}">'
                      f'<span>{h(j["id"])} {h(j["name"])}</span></a>')
     x_now = int((now - t0) * px)
-    chart = (f'<div class="timeline" data-now-x="{x_now}"><div class="tl-inner" style="width:{width}px">'
+    chart = (f'<div class="timeline" {chart_attrs(t0, t1, now)}><div class="tl-inner" '
+             f'style="width:{width}px">'
              f'<div class="tl-head">{axis}</div>'
              f'<div class="tl-body" style="height:{height}px">{majors}{"".join(items)}</div>'
              f'<div class="tl-now" style="left:{x_now}px"></div></div></div>')
@@ -844,7 +861,7 @@ def timeline_all(req, now, days, problems):
             if j["user"] == req.user:
                 details["href"] = req.base + "/job/" + j["id"]
             attrs = (f'class="tl-bar u k-{kind}" style="left:{left}px;width:{w}px;top:{top}px;--uc:{colour}" '
-                     f'title="{h(title)}" data-tip="{h(json.dumps(details))}"')
+                     f'{bar_times(b)} title="{h(title)}" data-tip="{h(json.dumps(details))}"')
             text = f'<span>{h(j["user"])} {h(plural(j["cpus"], "CPU") if j["cpus"] else "? CPUs")}</span>'
             items.append(f'<a {attrs} href="{link(req, "/job/" + j["id"])}">{text}</a>' if j["user"] == req.user else
                          f'<span {attrs} tabindex="0" role="button">{text}</span>')
@@ -852,7 +869,8 @@ def timeline_all(req, now, days, problems):
                    f'<div class="tl-track" style="width:{width}px;height:{max(1, lanes) * LANE + 12}px">{majors}'
                    f'{"".join(items)}</div></div>')
     x_now = int((now - t0) * px)
-    chart = (f'<div class="timeline tl-all" data-now-x="{x_now + TL_LABEL}"><div class="tl-inner" '
+    chart = (f'<div class="timeline tl-all" {chart_attrs(t0, t1, now, TL_LABEL)}>'
+             f'<div class="tl-inner" '
              f'style="width:{width + TL_LABEL}px"><div class="tl-row tl-head-row"><div class="tl-label"></div>'
              f'<div class="tl-head" style="width:{width}px">{axis}</div></div>{"".join(out)}'
              f'<div class="tl-now" style="left:{x_now + TL_LABEL}px"></div></div></div>')
@@ -864,6 +882,18 @@ def timeline_all(req, now, days, problems):
     if dropped:
         legend += f'<p class="muted small">Showing the {MAX_BARS} most recent jobs; {dropped} older ones are left out.</p>'
     return chart + legend
+
+
+# shown by portal.js (they do nothing without it)
+ZOOM_BUTTONS = ('<div class="tl-zoom" role="group" aria-label="Zoom" hidden>'
+                '<button type="button" class="btn btn-sm" data-zoom="out" title="Zoom out (or Ctrl + mouse wheel)" '
+                'aria-label="Zoom out">−</button>'
+                '<button type="button" class="btn btn-sm tl-zoom-level" data-zoom="reset" title="Back to the normal scale">'
+                '100%</button>'
+                '<button type="button" class="btn btn-sm" data-zoom="in" title="Zoom in (or Ctrl + mouse wheel)" '
+                'aria-label="Zoom in">+</button>'
+                '<button type="button" class="btn btn-sm" data-zoom="fit" title="The whole period on screen">Fit</button>'
+                '</div>')
 
 
 def timeline(req):
@@ -891,7 +921,7 @@ def timeline(req):
     controls = (f'<div class="tl-controls"><div class="tabs">{tabs}</div><form method="get" '
                 f'action="{link(req, "/timeline")}"><input type="hidden" name="view" value="{view}"><select name="range" '
                 f'data-autosubmit aria-label="Period">{options}</select><noscript><button class="btn">Show</button>'
-                "</noscript></form></div>")
+                "</noscript></form>" + ZOOM_BUTTONS + "</div>")
     body = head("Timeline", sub, controls) + problems_notice(problems) + chart
     return page(req, "timeline", "Timeline", body)
 

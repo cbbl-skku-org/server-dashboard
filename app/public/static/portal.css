@@ -294,12 +294,15 @@ textarea.keys { min-height: 140px; font-size: 12px; }
 .tl-head { position: relative; height: 48px; border-bottom: 1px solid var(--frame); }
 .tl-days, .tl-hours { position: relative; height: 24px; }
 .tl-day { position: absolute; top: 0; height: 24px; border-left: 1px solid var(--grid-major); }
-.tl-day span { position: sticky; left: 0; display: inline-block; padding: 4px 6px 0; font-size: 12px; color: var(--faint); white-space: nowrap; }
+.timeline.tl-compact .tl-month { display: none; }   /* zoomed out: "Mon 14"; portal.js hides labels too long for their day */
+.tl-day > span { position: sticky; left: 0; display: inline-block; padding: 4px 6px 0; font-size: 12px; color: var(--faint); white-space: nowrap; }
 .tl-hour { position: absolute; top: 0; height: 24px; padding: 3px 0 0 4px; font-size: 12px; color: var(--faint); border-left: 1px solid var(--grid); }
-.tl-body {
-  position: relative;
-  background-image: repeating-linear-gradient(to right, var(--grid) 0 1px, transparent 1px 112px);
+/* hour lines; portal.js sets their spacing (--tl-grid) and offset (--tl-grid-x) when zooming */
+.tl-body, .tl-track {
+  background-image: linear-gradient(to right, var(--grid) 0 1px, transparent 1px);
+  background-size: var(--tl-grid, 112px) 100%; background-position-x: var(--tl-grid-x, 0);
 }
+.tl-body { position: relative; }
 .tl-major { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--grid-major); }
 .tl-now { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--now); pointer-events: none; }
 .tl-bar {
@@ -308,6 +311,8 @@ textarea.keys { min-height: 140px; font-size: 12px; }
 }
 .tl-bar:hover { text-decoration: none; filter: brightness(1.15); }
 .tl-bar span { pointer-events: none; }
+.tl-bar.tl-narrow { padding: 0; }
+.tl-bar.tl-narrow span { display: none; }   /* zoomed out: too short for its label */
 .tl-band { position: absolute; top: 0; bottom: 0; display: flex; align-items: flex-end; padding: 0 0 6px; border-left: 1px solid; border-right: 1px solid; }
 .tl-band span { position: sticky; left: 8px; max-width: 100%; padding: 0 6px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); opacity: .8; }
 .b-res { background: var(--blue-bg); border-color: var(--accent); }
@@ -329,6 +334,9 @@ textarea.keys { min-height: 140px; font-size: 12px; }
 /* timeline, All nodes: a row per node (sticky labels), bars in each member's colour */
 .tl-controls { display: flex; flex-direction: column; align-items: flex-end; gap: 12px; flex: none; }
 .tl-controls form { margin: 0; }
+.tl-zoom { display: flex; gap: 4px; }
+.tl-zoom .btn { min-width: 34px; justify-content: center; }
+.tl-zoom-level { font-variant-numeric: tabular-nums; min-width: 58px; }
 .tabs { display: flex; gap: 6px; }
 .tab {
   display: inline-flex; align-items: center; height: 36px; padding: 0 14px; border: 1px solid var(--border);
@@ -339,16 +347,14 @@ textarea.keys { min-height: 140px; font-size: 12px; }
 .tl-all .tl-row { display: flex; border-top: 1px solid var(--grid-major); }
 .tl-all .tl-row.tl-head-row { border-top: 0; }
 .tl-all .tl-head { flex: none; }
+.tl-all .tl-day > span { left: 116px; }   /* right of the row labels */
 .tl-all .tl-label {
   position: sticky; left: 0; z-index: 4; flex: none; width: 116px; padding: 8px 10px; display: flex; flex-direction: column;
   background: var(--panel); border-right: 1px solid var(--frame); font-size: 12px; line-height: 16px; color: var(--faint);
 }
 .tl-all .tl-label b { font-weight: 500; color: var(--muted); }
 .tl-all .tl-head-row .tl-label { border-bottom: 1px solid var(--frame); }
-.tl-track {
-  position: relative; flex: none;
-  background-image: repeating-linear-gradient(to right, var(--grid) 0 1px, transparent 1px 112px);
-}
+.tl-track { position: relative; flex: none; }
 .tl-all .tl-now { z-index: 3; }
 .tl-bar.u { background: var(--uc); color: #fff; }
 .tl-bar[data-tip] { cursor: pointer; }

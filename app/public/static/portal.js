@@ -113,9 +113,211 @@
     setTimeout(checkState, every);
   }
 
-  // Timeline: start with "now" in view
-  var tl = document.querySelector(".timeline[data-now-x]");
-  if (tl) tl.scrollLeft = Math.max(0, parseInt(tl.getAttribute("data-now-x"), 10) - tl.clientWidth * 0.55);
+  // Timeline: zoom (the − / + / Fit buttons, a trackpad pinch, Ctrl + mouse wheel), and "now" in view at the start.
+  // views.py lays the chart out at the normal scale and gives every element its times (data-s/-e/-t, a bar's time
+  // limit data-p), so it can be laid out again here at any scale from "the whole period on screen" to 4 times the
+  // normal one. A zoom glides there over a few frames around its anchor (the pointer, or the middle of the chart);
+  // bars keep their rows while it moves and are packed again (as views.py's pack_lanes) once it settles. This browser
+  // remembers the zoom for the next visit.
+  var tl = document.querySelector(".timeline[data-t0]");
+  if (tl) (function () {
+    var LANE = 30, STEPS = [1, 2, 3, 6, 12, 24], KEY = "cbbl-tl-zoom";
+    var NORMAL = parseFloat(tl.getAttribute("data-pxh")) || 112, MAX = NORMAL * 4;   // px per hour
+    var PINCH = 0.02;    // zoom per unit of a trackpad's wheel delta: a whole pinch (~100) is about 7 times
+    var NOTCH = 1.5;     // a mouse wheel's notch, as the buttons
+    var GLIDE = 0.4;     // the share of the way to the target zoom done each frame
+    var num = function (el, name) { return parseInt(el.getAttribute(name), 10); };
+    var all = function (sel) { return Array.prototype.slice.call(tl.querySelectorAll(sel)); };
+    var t0 = num(tl, "data-t0"), t1 = num(tl, "data-t1"), now = num(tl, "data-now"), label = num(tl, "data-label") || 0;
+    var hours = (t1 - t0) / 3600;
+    var inner = tl.querySelector(".tl-inner");
+    var box = document.querySelector(".tl-zoom");
+    // every element and its times, read once
+    var heads = all(".tl-all .tl-head, .tl-track");
+    var marks = all(".tl-major[data-t], .tl-hour[data-t]").map(function (el) { return {el: el, t: num(el, "data-t")}; });
+    var hourEls = all(".tl-hour[data-h]").map(function (el) { return {el: el, t: num(el, "data-t"), h: num(el, "data-h")}; });
+    var firstHour = hourEls.length ? hourEls[0].h : 0;
+    var days = all(".tl-day[data-s]").map(function (el) { return {el: el, s: num(el, "data-s"), e: num(el, "data-e")}; });
+    var bands = all(".tl-band[data-s]").map(function (el) { return {el: el, s: num(el, "data-s"), e: num(el, "data-e")}; });
+    var nows = all(".tl-now");
+    // each row's bars, each with its time limit drawn right before it (views.py), in order of start
+    var tracks = all(".tl-body, .tl-track").map(function (el) {
+      return {el: el, top: el.classList.contains("tl-body") ? 12 : 6, lanes: 0,
+              bars: Array.prototype.filter.call(el.children, function (b) {
+                return b.classList.contains("tl-bar") && b.hasAttribute("data-s");
+              }).map(function (b) {
+                var plan = b.previousElementSibling;
+                return {el: b, plan: plan && plan.classList.contains("tl-plan") ? plan : null, s: num(b, "data-s"),
+                        e: num(b, "data-e"), p: b.hasAttribute("data-p") ? num(b, "data-p") : 0, lane: 0};
+              }).sort(function (a, b) { return a.s - b.s; })};
+    });
+
+    var pxh = NORMAL, fit = false, room = tl.clientWidth;   // room: the chart's width, read before writing
+    var fitPxh = function () { return Math.min(MAX, Math.max(0.01, (room - label) / hours)); };
+    var minPxh = function () { return Math.min(fitPxh(), NORMAL); };
+    var clamp = function (p) { return Math.min(MAX, Math.max(minPxh(), p)); };
+
+    var pack = function (px) {
+      tracks.forEach(function (tr) {
+        var lanes = [], gap = 8 / px;
+        tr.bars.forEach(function (b) {
+          var lane = 0;
+          while (lane < lanes.length && lanes[lane] + gap > b.s) lane++;
+          lanes[lane] = Math.max(b.e, b.p, b.s + 60 / px);
+          b.lane = lane;
+        });
+        tr.lanes = lanes.length;
+      });
+    };
+
+    // lays the chart out at pxh; repack: put the bars into rows again (not while a zoom moves: rows would jump)
+    var layout = function (repack) {
+      var px = pxh / 3600;
+      var X = function (t) { return Math.floor((t - t0) * px); };
+      var width = X(t1);
+      if (repack) pack(px);
+      inner.style.width = (width + label) + "px";
+      heads.forEach(function (el) { el.style.width = width + "px"; });
+      marks.forEach(function (m) { m.el.style.left = X(m.t) + "px"; });
+      var compact = pxh * 24 < 150;   // days too narrow for "Mon 14 December": "Mon 14"
+      tl.classList.toggle("tl-compact", compact);
+      days.forEach(function (d) {
+        var left = X(d.s), w = X(d.e) - left;
+        d.el.style.left = left + "px";
+        d.el.style.width = w + "px";
+        if (d.el.firstElementChild) d.el.firstElementChild.hidden = w < (compact ? 64 : 125);   // a part of a day
+      });
+      bands.forEach(function (b) {
+        var left = X(Math.max(b.s, t0));
+        b.el.style.left = left + "px";
+        b.el.style.width = Math.max(2, X(Math.min(b.e, t1)) - left) + "px";
+      });
+      nows.forEach(function (el) { el.style.left = (X(now) + label) + "px"; });
+      // hour labels and lines: every 1, 2, 3, 6, 12 or 24 hours, whichever leaves room for "00:00"
+      var step = STEPS.filter(function (s) { return s * pxh >= 44; })[0] || 24;
+      hourEls.forEach(function (m) { m.el.hidden = m.h % step !== 0 || X(m.t) + 44 > width; });   // not past the end
+      tl.style.setProperty("--tl-grid", step * pxh + "px");
+      tl.style.setProperty("--tl-grid-x", ((step - firstHour % step) % step) * pxh + "px");
+      tracks.forEach(function (tr) {
+        tr.bars.forEach(function (b) {
+          var left = X(b.s), w = Math.max(4, X(Math.min(b.e, t1)) - left), y = tr.top + b.lane * LANE;
+          b.el.style.left = left + "px";
+          b.el.style.width = w + "px";
+          b.el.style.top = y + "px";
+          b.el.classList.toggle("tl-narrow", w < 24);
+          if (b.plan) {
+            b.plan.style.left = (left + w) + "px";
+            b.plan.style.width = Math.max(0, X(Math.min(b.p, t1)) - X(Math.min(b.e, t1))) + "px";
+            b.plan.style.top = y + "px";
+          }
+        });
+        if (repack) tr.el.style.height = (tr.top === 12 ? Math.max(360, tr.lanes * LANE + 24)
+                                                         : Math.max(1, tr.lanes) * LANE + 12) + "px";
+      });
+      if (box) {
+        box.querySelector('[data-zoom="reset"]').textContent = Math.round(pxh / NORMAL * 100) + "%";
+        box.querySelector('[data-zoom="in"]').disabled = pxh >= MAX - 0.01;
+        box.querySelector('[data-zoom="out"]').disabled = pxh <= minPxh() + 0.01;
+        box.querySelector('[data-zoom="fit"]').classList.toggle("btn-primary", fit);
+      }
+    };
+    // a settled layout; with Fit, once more if it changed the room (more rows can bring the page's scroll bar)
+    var settle = function () {
+      room = tl.clientWidth;
+      if (fit) pxh = fitPxh();
+      layout(true);
+      if (fit && tl.clientWidth !== room) { room = tl.clientWidth; pxh = fitPxh(); layout(true); }
+      room = tl.clientWidth;
+    };
+
+    // a zoom on its way: the target scale, and the time that stays under the anchor (px from the chart's left edge)
+    var target = pxh, wantFit = false, anchorT = 0, anchorX = 0, frame = 0, settled = 0;
+    var edge = function () { return tl.getBoundingClientRect().left + tl.clientLeft + label; };
+    var aim = function (p, toFit, clientX) {
+      if (!frame) {   // a new zoom: its anchor (the pointer, or the middle of the chart)
+        room = tl.clientWidth;
+        var e = edge();
+        anchorX = clientX === undefined ? (room - label) / 2 : Math.max(0, clientX - e);
+        anchorT = t0 + (tl.scrollLeft + anchorX) / pxh * 3600;
+      } else if (clientX !== undefined) {
+        var x = Math.max(0, clientX - edge());   // the pointer moved during a pinch: keep the time now under it
+        anchorT = t0 + (tl.scrollLeft + x) / pxh * 3600;
+        anchorX = x;
+      }
+      wantFit = !!toFit;
+      target = wantFit ? fitPxh() : clamp(p);
+      fit = false;
+      clearTimeout(settled);
+      if (!frame) frame = requestAnimationFrame(step);
+    };
+    var step = function () {
+      var r = target / pxh;
+      pxh = Math.abs(Math.log(r)) < 0.004 ? target : pxh * Math.pow(r, GLIDE);
+      fit = wantFit && pxh === target;
+      layout(false);
+      tl.scrollLeft = (anchorT - t0) / 3600 * pxh - anchorX;
+      if (pxh !== target) { frame = requestAnimationFrame(step); return; }
+      frame = 0;
+      settled = setTimeout(function () {   // rows again, once nothing has moved for a moment
+        settle();
+        tl.scrollLeft = (anchorT - t0) / 3600 * pxh - anchorX;
+        try { localStorage.setItem(KEY, fit ? "fit" : String(pxh)); } catch (err) { /* not remembered */ }
+      }, 120);
+    };
+    // the scale a zoom is heading for (several wheel events can come before the next frame)
+    var heading = function () { return frame ? target : pxh; };
+
+    if (box) box.hidden = false;   // first: the buttons can make the page taller, and bring its scroll bar
+    room = tl.clientWidth;
+    var saved = null;
+    try { saved = localStorage.getItem(KEY); } catch (err) { /* nothing remembered */ }
+    if (saved === "fit") fit = true;
+    else if (saved && parseFloat(saved) > 0) pxh = clamp(parseFloat(saved));
+    settle();
+    target = pxh;
+    tl.scrollLeft = Math.max(0, (now - t0) / 3600 * pxh + label - tl.clientWidth * 0.55);
+
+    if (box) {
+      box.addEventListener("click", function (e) {
+        var b = e.target.closest("[data-zoom]");
+        if (!b) return;
+        var what = b.getAttribute("data-zoom");
+        if (what === "fit") aim(0, true);
+        else aim(what === "in" ? heading() * NOTCH : what === "out" ? heading() / NOTCH : NORMAL);
+      });
+    }
+    // a trackpad pinch arrives as Ctrl + wheel with small steps; a mouse wheel's notch as one big step (or lines)
+    tl.addEventListener("wheel", function (e) {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      if (!e.deltaY) return;
+      var notch = e.deltaMode !== 0 || Math.abs(e.deltaY) >= 50;
+      var f = notch ? Math.pow(NOTCH, e.deltaY < 0 ? 1 : -1) : Math.exp(-e.deltaY * PINCH);
+      aim(heading() * f, false, e.clientX);
+    }, {passive: false});
+    // Safari: a pinch comes as gesture events, with the scale since the gesture began
+    var gestureStart = 0;
+    tl.addEventListener("gesturestart", function (e) { e.preventDefault(); gestureStart = heading(); }, {passive: false});
+    tl.addEventListener("gesturechange", function (e) {
+      e.preventDefault();
+      if (gestureStart) aim(gestureStart * Math.pow(e.scale, 2), false, e.clientX);
+    }, {passive: false});
+    tl.addEventListener("gestureend", function (e) { e.preventDefault(); gestureStart = 0; }, {passive: false});
+
+    // a narrower or wider chart (the window, or the page's scroll bar coming after the first layout): Fit fits again
+    var resized = 0;
+    var onResize = function () {
+      if (tl.clientWidth === room || frame) return;
+      clearTimeout(resized);
+      resized = setTimeout(function () {
+        room = tl.clientWidth;
+        if (fit || pxh < minPxh()) aim(pxh, fit);
+        else layout(false);   // the buttons' limits
+      }, 100);
+    };
+    if (window.ResizeObserver) new ResizeObserver(onResize).observe(tl);
+    else window.addEventListener("resize", onResize);
+  })();
 
   // Timeline, All nodes: a click on a bar shows its details (the bar's title says the same without JavaScript)
   var pop = null;
