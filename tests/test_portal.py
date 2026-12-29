@@ -920,6 +920,68 @@ class Form(unittest.TestCase):
 
 
 
+class Containers(unittest.TestCase):
+    """The Docker / containers node choice (the containers feature; in the fake data on node2 and node3)."""
+    part = dict(slurm.partition(), debug=slurm.debug_partition())
+    envs = slurm.conda_envs(HOME)
+
+    def setUp(self):
+        self.nodes = [dict(n, features=list(n["features"])) for n in slurm.nodes()]
+        for n in self.nodes:
+            if n["name"] in ("node2", "node3"):
+                n["features"].append("containers")
+
+    def parse(self, nodes=None, **kw):
+        form = {"command": "docker run --rm python:3.11 python x.py", "workdir": HOME}
+        form.update(kw)
+        return jobform.parse(form, HOME, self.nodes if nodes is None else nodes, self.part, self.envs)
+
+    def test_choice_and_hint(self):
+        self.assertIn(("containers", "Docker / containers (node2, node3)"), jobform.node_choices(self.nodes))
+        self.assertNotIn("containers", [v for v, _ in jobform.node_choices(slurm.nodes())])  # no such node: no choice
+        self.assertEqual(jobform.containers_hint(self.nodes), "Docker only on node2, node3")
+        self.assertEqual(jobform.containers_hint(slurm.nodes()), "")                        # no such node: no hint
+
+    def test_constraint(self):
+        spec, errors = self.parse(node="containers")
+        self.assertEqual(errors, {})
+        self.assertIn(("constraint", "containers"), jobform.sbatch_options(spec))
+        self.assertIn("-C containers", jobform.command_line(spec, HOME))
+        spec, errors = self.parse(node="containers", cpus="96")
+        self.assertNotIn("cpus", errors)                 # node2 offers 96
+        spec, errors = self.parse(node="containers", quick="1")
+        self.assertEqual(errors, {})
+        self.assertIn(("constraint", "containers"), jobform.sbatch_options(spec))
+
+    def test_docker_needs_a_container_node(self):
+        for node in ("any", "internet", "node1"):
+            with self.subTest(node=node):
+                _, errors = self.parse(node=node)
+                self.assertIn("Docker commands run only on node2, node3", errors["node"])
+        for node in ("containers", "node2", "node3"):
+            with self.subTest(node=node):
+                self.assertNotIn("node", self.parse(node=node)[1])
+        self.assertNotIn("node", self.parse(node="any", command="python train.py")[1])
+        self.assertNotIn("node", self.parse(nodes=slurm.nodes(), node="any")[1])   # no containers feature: no check
+
+    def test_uses_containers(self):
+        for cmd in ("docker run x", "cd ~/p && podman build -t t .", "echo a; docker pull alpine", "(docker run x)"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(jobform.uses_containers(cmd))
+        for cmd in ("python docker_utils.py", "python docker-compose.py", "ls ~/docker", "mydocker run", ""):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(jobform.uses_containers(cmd))
+
+    def test_from_command(self):
+        values, notes, _ = jobform.from_command("sbatch -C containers --wrap='docker run alpine true'", HOME,
+                                                self.part, self.nodes, self.envs, workdir=HOME)
+        self.assertEqual(values["node"], "containers")
+        self.assertEqual(notes, [])
+        _, notes, _ = jobform.from_command("sbatch -C bigmem --wrap=hostname", HOME, self.part, self.nodes,
+                                           self.envs, workdir=HOME)
+        self.assertIn("-C bigmem: the form knows only the constraints internet, containers.", notes)
+
+
 class FromCommand(unittest.TestCase):
     """The Equivalent command box the other way round: a command fills the form."""
     nodes = slurm.nodes()

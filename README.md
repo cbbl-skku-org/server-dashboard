@@ -6,7 +6,9 @@ It runs as an [Open OnDemand](https://openondemand.org/) system app and replaces
 
 - **Pages for everyone:** Overview, My jobs (with a page per job: live output, CPU and memory use, cancel), New job
   (a form that builds the batch script and shows the equivalent `sbatch` command, and the other way round: a command
-  or batch script typed into that box fills in the form; a Quick test box for a debug partition), Timeline (All nodes: everyone's jobs per node, one colour per member, click a bar for details; My jobs:
+  or batch script typed into that box fills in the form; a Quick test box for a debug partition; nodes with the Slurm
+  feature `internet` or `containers` add a "needs Internet" or "Docker / containers" Node choice, and with the latter
+  the form refuses a `docker`/`podman` command aimed at a node without it), Timeline (All nodes: everyone's jobs per node, one colour per member, click a bar for details; My jobs:
   their own, with their reservations and maintenance days), Cluster status (who uses each node, running jobs ending
   soonest first, waiting jobs), Reservations (ask the admins to keep CPUs for a deadline, within per-member limits;
   cancel their own; who has priority and every reservation), History & stats (with CSV export) and Account (password,
