@@ -13,6 +13,8 @@ It runs as an [Open OnDemand](https://openondemand.org/) system app and replaces
   soonest first, waiting jobs), Reservations (ask the admins to keep CPUs for a deadline, within per-member limits;
   cancel their own; who has priority and every reservation), History & stats (with CSV export) and Account (password,
   SSH keys, Telegram notifications).
+- **Timeline zoom:** − / + / Fit buttons, a trackpad pinch or Ctrl + mouse wheel, from the whole period on screen to 4
+  times the normal scale; the browser remembers it.
 - **Pages for cluster admins** (members of one Unix group): Health (routine checks of every node, with each
   node's Slurm state and drain/resume; optionally every disk's health: SSD wear, array disks' errors and states), All jobs (cancel, hold, release, requeue with a note the user sees), Users
   (add, reset password, lock, unlock), Priority (put a waiting job or a member first, reserve CPUs, each for a while
@@ -45,7 +47,7 @@ python3 -m unittest discover -s tests    # fake Slurm, under a second; GitHub ru
 | `tests/test_portal.py`, `tests/test_config.py` | the unit tests |
 | `tests/fakeslurm.py` | the fake Slurm, fake root helpers and their sample answers (also the reference for their formats) |
 | `tests/dev_server.py` | the portal with the fake Slurm in a small local web server |
-| `tests/screenshot.py`, `tests/js_form_check.py`, `tests/js_job_live_check.py`, `tests/js_refresh_check.py` | screenshots and browser checks of the JavaScript (need PyQt5 with QtWebEngine; see each file) |
+| `tests/screenshot.py`, `tests/js_form_check.py`, `tests/js_job_live_check.py`, `tests/js_refresh_check.py`, `tests/js_timeline_check.py` | screenshots and browser checks of the JavaScript (need PyQt5 with QtWebEngine; see each file) |
 | `tests/smoke_real.py` | read-only check against a real Slurm: renders every page for one user (run as root on the cluster) |
 
 ## How it works in production
